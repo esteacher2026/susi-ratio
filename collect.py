@@ -114,13 +114,19 @@ def strip_noise(doc):
     return re.sub(r"<(script|style)\b.*?</\1>", "", doc, flags=re.S | re.I)
 
 
+# 따옴표는 '=' 바로 뒤에 온 것만 속성값으로 본다. <td class="unit" "> 처럼 짝이 없는 따옴표가 있으면
+# 다음 칸까지 한꺼번에 읽혀 값이 한 칸씩 밀린다(단국대·명지대·한남대)
+CELL = re.compile(r"""<t([hd])\b((?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^>=])*)>(.*?)</t[hd]>""", re.S | re.I)
+HIDDEN = re.compile(r"display\s*:\s*none", re.I)      # 화면에 보이지 않는 칸은 세지 않는다(성균관대)
+ROW_TAG = re.compile(r"</tr\s*>|<tr\b[^>]*>", re.I)   # 여는 <tr> 이 빠진 줄도 읽는다(동명대)
+
+
 def table_grid(table_html):
     """rowspan/colspan 을 펼쳐 (is_header, [cell,...]) 목록으로 반환"""
-    rows = re.findall(r"<tr\b[^>]*>(.*?)</tr>", table_html, re.S | re.I)
     grid = []
     pending = {}  # col -> [text, remaining]
-    for r in rows:
-        cells = re.findall(r"""<t([hd])\b((?:"[^"]*"|'[^']*'|[^>"'])*)>(.*?)</t[hd]>""", r, re.S | re.I)
+    for r in ROW_TAG.split(table_html):
+        cells = [c for c in CELL.findall(r) if not HIDDEN.search(c[1])]
         if not cells:
             continue
         out = []
@@ -200,6 +206,19 @@ def find_asof(doc_text):
 # ---------------------------------------------------------------- 파서
 
 SUBTOTAL = {"소계", "합계", "총계", "계", "총합계", "합 계", "총 계"}
+SUM_ROW = re.compile(r"(?:.*(?:소계|합계|총계)|.*캠퍼스계|전체경쟁률)[\d,]*")
+
+
+def is_subtotal(name):
+    """전형·모집단위가 아니라 합계를 적은 줄인가(예: '학생부종합 소계', '죽전캠퍼스 계', '총계 116').
+    전형 목록에 넣으면 같은 인원이 두 번 더해진다."""
+    return name in SUBTOTAL or bool(SUM_ROW.fullmatch(re.sub(r"\s+", "", name)))
+
+
+def total_rank(name):
+    """대학 전체 합계에 가까운 순서: 총계 → 합계 → 소계(정원내만 또는 한 캠퍼스만의 합일 수 있음)"""
+    k = re.sub(r"\s+", "", name)
+    return 2 if "소계" in k or "캠퍼스계" in k else 0 if "총" in k or k == "전체경쟁률" else 1
 
 
 def header_map(hdr):
@@ -216,8 +235,10 @@ def header_map(hdr):
     c = idx_all(lambda h: h == "대학" or h.startswith("대학(") or h == "단과대학")
     if not c:
         c = idx_all(lambda h: h and ("대학" in h or "계열" in h or "단과" in h) and "모집단위" not in h)
-    t = idx_all(lambda h: h in ("전형명", "전형", "전형유형"))
+    t = idx_all(lambda h: h in ("전형명", "전형", "전형유형")) or idx_all(lambda h: h == "전형구분")
     g = idx_all(lambda h: h == "구분")
+    if not u and not t and not g:
+        u = idx_all(lambda h: h == "학부")
     m["quota"] = q[0] if q else None
     m["app"] = a[0] if a else None
     m["ratio"] = r[0] if r else None
@@ -225,6 +246,10 @@ def header_map(hdr):
     m["college"] = c[0] if c else None
     m["type"] = t[-1] if t else (g[-1] if g else None)
     m["typeStrict"] = t[-1] if t else None      # '전형명' 류 명시 열만 (모집단위 표의 '구분' 열은 정원/단과대 구분)
+    m["typeSub"] = None
+    if len(t) == 3 and t[2] - t[0] == 2:        # '전형' 한 칸이 유형·전형명·세부 세 층에 걸친 표(대구대) → 전형명은 가운데 칸
+        m["type"] = m["typeStrict"] = t[1]
+        m["typeSub"] = t[2]
     m["gubun"] = g[-1] if g else None
     m["maxsel"] = idx_all(lambda h: "최대선발" in h)
     return m
@@ -238,6 +263,7 @@ def clean_heading(h):
         group = m.group(1)
         h = h[m.end():]
     h = re.sub(r"\s*경쟁률\s*현황\s*$", "", h).strip()
+    h = re.sub(r"^\d+\.\s+", "", h)            # '1. 일반학생전형'
     return h, group
 
 
@@ -284,14 +310,83 @@ def pick_type_heading(stack, known_types):
     return cands[-1][2], ""
 
 
+KIND = re.compile(r"학생부교과|학생부종합|학생부위주|실기\s*/\s*실적|논술|실기|교과|종합")
+
+
+def titled_type_table(grid):
+    """제목·안내문과 한 표로 묶인 전형표(대구대·경남대): 오른쪽 세 칸이 모집·지원·경쟁률인 줄의 아래쪽을 돌려준다"""
+    for n, g in enumerate(grid[:4]):
+        tail = [re.sub(r"\s+", "", c) for c in g[1][-3:]]
+        if not g[0] and len(g[1]) > 3 and re.fullmatch(r"(총?모집(인원)?)\|지원(인원)?\|경쟁률", "|".join(tail)):
+            return [r[1] for r in grid[n + 1:]]
+    return None
+
+
+def read_titled(rows):
+    """위 표의 줄을 (전형명, 모집, 지원, 경쟁률)로 읽는다. '유형 | 전형명 | 세부' 세 층이면 전형명까지로 묶어 더한다"""
+    out, sums = [], []
+    for row in rows:
+        if len(row) < 4:
+            continue
+        quota, app, ratio = to_int(flat(row[-3])), to_int(flat(row[-2])), to_ratio(flat(row[-1]))
+        parts = list(dict.fromkeys(flat(c) for c in row[:-3] if flat(c)))
+        if not parts or (quota is None and app is None):
+            continue
+        rec = {"quota": quota, "app": app, "ratio": ratio}
+        if is_subtotal(parts[-1]) or GROUP_RE.fullmatch(parts[-1]):
+            sums.append((parts[-1], rec))
+            continue
+        kind = KIND.search(parts[0]) if len(parts) > 1 else None
+        name = "[%s] %s" % (kind.group(0), parts[1]) if kind else parts[0]
+        if out and len(parts) > 2 and out[-1]["name"] == name:
+            o = out[-1]
+            o["quota"], o["app"] = (o["quota"] or 0) + (quota or 0), (o["app"] or 0) + (app or 0)
+            o["ratio"] = round(o["app"] / o["quota"], 2) if o["quota"] else None
+        else:
+            out.append(dict(rec, name=name, group=""))
+    return out, sums
+
+
+def wide_table(hdr_rows, body):
+    """전형을 가로로 늘어놓은 표(대구대): 머리글 첫 줄에 전형 이름, 둘째 줄에 모집·지원·경쟁률이 되풀이된다"""
+    if len(hdr_rows) < 2:
+        return []
+    top, low = ([re.sub(r"\s+", "", h) for h in r[1]] for r in hdr_rows[:2])
+    if len(top) != len(low):
+        return []
+    trio = [i for i in range(len(low) - 2) if re.fullmatch(r"모집(인원)?\|지원(인원)?\|경쟁률", "|".join(low[i:i + 3])) and top[i] == top[i + 2]]
+    unit = [i for i, h in enumerate(top) if "모집단위" in h]
+    college = [i for i, h in enumerate(top) if h in ("대학", "단과대학")]
+    if len(trio) < 2 or not unit:
+        return []
+    out = []
+    for i in trio:
+        for row, _spanned in body:
+            if len(row) != len(top):
+                continue
+            name = first_line(row[unit[0]])
+            quota, app = to_int(flat(row[i])), to_int(flat(row[i + 1]))
+            if not name or is_subtotal(name) or (quota is None and app is None):
+                continue
+            col = first_line(row[college[0]]) if college else ""
+            out.append({"type": flat(hdr_rows[0][1][i]), "group": "", "college": "" if col == name else col, "unit": name,
+                        "quota": quota, "app": app, "ratio": to_ratio(flat(row[i + 2]))})
+    return out
+
+
 def parse_page(doc):
     doc = strip_noise(doc)
     plain = text_of(doc)
     result = {"asOf": find_asof(plain), "total": None, "types": [], "units": [], "warnings": []}
+    totals = []         # (순위, 합계 줄) — 총계가 있으면 소계보다 먼저 쓴다
+    unit_totals = {}    # (전형 제목, 정원 구분) → 모집단위 표 끝의 총계 줄
+    wide = []           # 가로로 늘어놓은 표에서 읽은 모집단위
+    tables = 0
 
+    inner = r"((?:(?!<table\b).)*?)"        # 닫히지 않은 <b> 가 뒤의 표까지 삼키지 않게 제목은 표 앞에서 끊는다
     seq = re.finditer(
-        r"(<(h[1-6])\b[^>]*>(.*?)</h[1-6]>|<(caption)\b[^>]*>(.*?)</caption>|<(strong|b)\b[^>]*>(.*?)</(?:strong|b)>"
-        r"|<table\b[^>]*>.*?</table>)", doc, re.S | re.I)
+        r"(<(h[1-6])\b[^>]*>" + inner + r"</h[1-6]>|<(caption)\b[^>]*>" + inner + r"</caption>"
+        r"|<(strong|b)\b[^>]*>" + inner + r"</(?:strong|b)>|<table\b[^>]*>.*?</table>)", doc, re.S | re.I)
     stack = []          # [(level, text)] 오래된→최근
 
     def push(level, text):
@@ -323,12 +418,20 @@ def parse_page(doc):
         body = [(g[1], g[2]) for g in grid if not g[0]]
         hm = header_map(hdr)
         if hm["quota"] is None or hm["app"] is None:
+            titled = titled_type_table(grid)
+            if titled is not None:
+                found, sums = read_titled(titled)
+                result["types"] += found
+                totals += [(total_rank(k), v) for k, v in sums if is_subtotal(k) and total_rank(k) < 2]
+                continue
+            wide += wide_table(hdr_rows, body)
             # 제목 역할만 하는 표(예: '학생부교과(일반전형) 경쟁률 현황' 한 칸짜리)
             cells = [flat(c) for r in grid for c in r[1] if flat(c)]
             if 1 <= len(grid) <= 2 and cells and len(cells[0]) <= 80 and ("경쟁률" in cells[0] or "전형" in cells[0] or GROUP_RE.fullmatch(cells[0])):
                 push(6, cells[0])
             continue
         max_sel = hm["maxsel"]
+        tables += 1
 
         if hm["units"]:
             known = [t["name"] for t in result["types"]]
@@ -359,13 +462,14 @@ def parse_page(doc):
                         if v and v not in unit_parts:
                             unit_parts.append(v)
                 unit = " ".join(unit_parts).strip()
-                if not unit or unit in SUBTOTAL:
-                    continue
                 quota = to_int(flat(row[hm["quota"]]))
                 app = to_int(flat(row[hm["app"]]))
-                if quota is None and app is None:
-                    continue
                 ratio = to_ratio(flat(row[hm["ratio"]])) if hm["ratio"] is not None and hm["ratio"] < len(row) else None
+                if is_subtotal(unit):
+                    unit_totals[(tname, group, tables)] = {"quota": quota, "app": app, "ratio": ratio}
+                    continue
+                if not unit or (quota is None and app is None):
+                    continue
                 if ratio is None and quota and app is not None:
                     ratio = round(app / quota, 2)
                 college = first_line(row[hm["college"]]) if hm["college"] is not None and hm["college"] < len(row) else ""
@@ -388,7 +492,7 @@ def parse_page(doc):
                         college = gv
                 rec = {
                     "type": row_type, "group": row_group, "college": college, "unit": unit,
-                    "quota": quota, "app": app, "ratio": ratio,
+                    "quota": quota, "app": app, "ratio": ratio, "tb": tables,
                 }
                 desc = row[unit_cols[0]] if unit_cols and unit_cols[0] < len(row) else ""
                 if "\n" in desc:
@@ -408,19 +512,44 @@ def parse_page(doc):
                 ratio = to_ratio(flat(row[hm["ratio"]])) if hm["ratio"] is not None and hm["ratio"] < len(row) else None
                 if ratio is None and quota and app is not None:
                     ratio = round(app / quota, 2)
-                if not tname:
+                if not tname or (quota is None and app is None and ratio is None):
                     continue
-                if tname in SUBTOTAL:
-                    if result["total"] is None and quota is not None:
-                        result["total"] = {"quota": quota, "app": app, "ratio": ratio}
+                if is_subtotal(tname):
+                    if quota is not None and app is not None:
+                        totals.append((total_rank(tname), {"quota": quota, "app": app, "ratio": ratio}))
                     continue
                 group = ""
                 first = flat(row[0])
-                if first in ("정원내", "정원외") and hm["type"] != 0:
-                    group = first
-                if re.fullmatch(r"(정원내|정원외)\s*(소계|합계|계)?", tname):
+                if GROUP_RE.fullmatch(first) and hm["type"] != 0:
+                    group = "정원" + GROUP_RE.fullmatch(first).group(1)
+                if GROUP_RE.fullmatch(tname):       # '정원 내'·'정원 외' 만 적힌 줄은 전형이 아니라 합계
                     continue
-                result["types"].append({"name": tname, "group": group, "quota": quota, "app": app, "ratio": ratio})
+                kind = " ".join(dict.fromkeys(flat(c) for c in row[:hm["type"]] if flat(c) and not GROUP_RE.fullmatch(flat(c)) and flat(c) != tname))
+                last = result["types"][-1] if result["types"] else None
+                if hm["typeSub"] is not None and kind:
+                    tname, kind = "[%s] %s" % (kind, tname), ""
+                if hm["typeSub"] is not None and flat(row[hm["typeSub"]]) != flat(row[hm["type"]]) and last and last["name"] == tname:
+                    last["quota"], last["app"] = (last["quota"] or 0) + (quota or 0), (last["app"] or 0) + (app or 0)
+                    last["ratio"] = round(last["app"] / last["quota"], 2) if last["quota"] else None
+                    continue
+                result["types"].append({"name": tname, "group": group, "quota": quota, "app": app, "ratio": ratio,
+                                        "kind": kind, "strict": hm["typeStrict"] is not None})
+
+    # 낱낱의 전형표('전형명' 열)와 따로 '구분' 열만 있는 표는 유형 합계표이다(공주대) → "sum" 으로 표시해 전형 수·합계에서 뺀다
+    if any(t.get("strict") for t in result["types"]):
+        for t in result["types"]:
+            if t.get("strict") is False:
+                t["sum"] = True
+    kinds = {id(t): t.pop("kind", "") for t in result["types"]}
+    for t in result["types"]:
+        t.pop("strict", None)
+    # 대학 전체 합계: 총계 → 합계 순으로 먼저 나온 줄. 소계뿐이면 쓰지 않고 전형을 더한다
+    totals = sorted((x for x in totals if x[0] < 2), key=lambda x: x[0])
+    if totals:
+        result["total"] = totals[0][1]
+    # 가로로 늘어놓은 표는 따로 모집단위 표가 없는 전형만 쓴다
+    have = {simplify(x["type"]) for x in result["units"]}
+    result["units"] += [x for x in wide if simplify(x["type"]) not in have]
 
     # 캠퍼스 합계 행(서울캠퍼스/국제캠퍼스 …)이 전형표에 섞인 경우 → 총계로 쓰고 전형 목록에서 제외
     campus_rows = [t for t in result["types"] if re.search(r"캠퍼스$", t["name"].strip())]
@@ -455,8 +584,11 @@ def parse_page(doc):
             if i in drop:
                 continue
             if i in rename:
+                kind = kinds.get(id(t))
                 t = dict(t)
                 t["campusNo"] = rename[i]
+                if kind:                    # 무엇으로 갈리는지(캠퍼스 이름 또는 학생부교과·학생부종합 등)
+                    t["kind"] = kind
                 t["name"] = "%s [캠퍼스%d]" % (t["name"], rename[i])
             new.append(t)
         if drop:
@@ -469,16 +601,25 @@ def parse_page(doc):
         agg = {}
         for x in result["units"]:
             k = (x["type"], x["group"])
-            a = agg.setdefault(k, {"name": x["type"], "group": x["group"], "quota": 0, "app": 0})
+            a = agg.setdefault(k, {"name": x["type"], "group": x["group"], "quota": 0, "app": 0, "tb": set()})
             a["quota"] += x["quota"] or 0
             a["app"] += x["app"] or 0
-        for a in agg.values():
+            a["tb"].add(x.get("tb"))
+        for (name, group), a in agg.items():
+            tb = a.pop("tb")
+            own = unit_totals.get((name, group, max(tb))) if len(tb) == 1 else None
+            rows = [x for x in result["units"] if (x["type"], x["group"]) == (name, group)]
+            q0, r0 = rows[0]["quota"], rows[0]["ratio"]
+            if own and own["app"] == a["app"] and own["quota"] is not None:     # 여러 단위가 정원 하나를 함께 쓰면 표의 총계를 따른다
+                a["quota"] = own["quota"]
+            elif len(rows) > 1 and q0 and a["app"] and all((x["quota"], x["ratio"]) == (q0, r0) for x in rows) and round(a["app"] / q0, 2) == r0:
+                a["quota"] = q0                 # 모집단위마다 전형 총원을 되풀이해 적은 표(연세대 특수교육대상자)
             a["ratio"] = round(a["app"] / a["quota"], 2) if a["quota"] else None
             a["derived"] = True
         result["types"] = list(agg.values())
     if result["total"] is None and result["types"]:
-        q = sum(t["quota"] or 0 for t in result["types"])
-        a = sum(t["app"] or 0 for t in result["types"])
+        q = sum(t["quota"] or 0 for t in result["types"] if not t.get("sum"))
+        a = sum(t["app"] or 0 for t in result["types"] if not t.get("sum"))
         result["total"] = {"quota": q, "app": a, "ratio": round(a / q, 2) if q else None, "derived": True}
     if not result["types"] and not result["units"]:
         result["warnings"].append("표를 찾지 못했습니다")

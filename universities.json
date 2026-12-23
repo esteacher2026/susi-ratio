@@ -375,16 +375,16 @@
  {
   "id": "u024",
   "name": "대진대학교",
-  "region": "대전",
+  "region": "경기",
   "founder": "사립",
   "uniType": "일반대학",
-  "campus": "통합 공개: 대진대학교, 대전신학대학교",
+  "campus": "본교",
   "uniUrl": "https://www.daejin.ac.kr",
   "admissionUrl": "https://admission.daejin.ac.kr/main.do",
   "deadline": "2026-09-11T18:00",
   "ratio": {
    "2027": "https://ratio.uwayapply.com/Sl5KVyUvYDhWSmYlJjomSjdmVGY=",
-   "2026": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio10500891.html",
+   "2026": "https://ratio.uwayapply.com/Sl5KVyUvYDhWSmYlJjomSi1mVGY=",
    "2025": "https://ratio.uwayapply.com/Sl5KVyUvYDhWSmYlJjomSiNmVGY="
   }
  },
@@ -1248,7 +1248,7 @@
   "admissionUrl": "https://ipsi.sejong.ac.kr/",
   "deadline": "2026-09-11T18:00",
   "ratio": {
-   "2027": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio10950711.html",
+   "2027": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio10950721.html",
    "2026": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio10950621.html",
    "2025": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio10950551.html"
   },
@@ -1384,7 +1384,7 @@
   "deadline": "2026-09-11T18:00",
   "ratio": {
    "2027": "https://ratio.uwayapply.com/Sl5KVyV8JnJXYXxMSmYlJjomSjdmVGY=",
-   "2026": "https://ratio.uwayapply.com/Sl5Kclc4VmF8TEpmJSY6JkotZlRm",
+   "2026": "https://ratio.uwayapply.com/Sl5KVyV8JnJXYXxMSmYlJjomSi1mVGY=",
    "2025": "https://ratio.uwayapply.com/Sl5KVyV8JnJXYXxMSmYlJjomSiNmVGY"
   }
  },
@@ -1432,7 +1432,7 @@
   "deadline": "2026-09-11T18:00",
   "ratio": {
    "2027": "https://ipsi.bible.ac.kr/summary/Summarys.aspx",
-   "2026": "https://ipsi.bible.ac.kr/throughout/extent.aspx#none",
+   "2026": null,
    "2025": "https://ipsi.bible.ac.kr/throughout/extent.aspx#none"
   }
  },
@@ -1595,8 +1595,8 @@
   "deadline": "2026-09-11T20:00",
   "ratio": {
    "2027": "https://haksa.dyu.ac.kr/manager/m_ibsi/ib_inweon/m_susi_inweon.jsp?nyeondo=2027",
-   "2026": "https://haksa.dyu.ac.kr/manager/m_ibsi/ib_inweon/m_susi_inweon.jsp?nyeondo=2026",
-   "2025": "https://haksa.dyu.ac.kr/manager/m_ibsi/ib_inweon/m_susi_inweon.jsp?nyeondo=2025"
+   "2026": null,
+   "2025": null
   }
  },
  {
@@ -2083,8 +2083,10 @@
   "deadline": "2026-09-11T20:00",
   "ratio": {
    "2027": "https://ratio.uwayapply.com/Sl5KV2FOclc4OUpmJSY6Jko3ZlRm",
-   "2026": "https://ratio.uwayapply.com/Sl5KOldOckpmJSY6JkotZlRm",
-   "2025": "https://ratio.uwayapply.com/Sl5KOldOckpmJSY6JkojZlRm"
+   "2026": "https://ratio.uwayapply.com/Sl5KV2FOclc4OUpmJSY6JkotZlRm",
+   "2025": "https://ratio.uwayapply.com/Sl5KV2FOclc4OUpmJSY6JkojZlRm",
+   "2026 강릉·원주": "https://ratio.uwayapply.com/Sl5KOldOckpmJSY6JkotZlRm",
+   "2025 강릉·원주": "https://ratio.uwayapply.com/Sl5KOldOckpmJSY6JkojZlRm"
   }
  },
  {
@@ -2213,7 +2215,7 @@
   "ratio": {
    "2027": "https://ratio.uwayapply.com/Sl5KMCYlclZKXiUmOiZKN2ZUZg",
    "2026": "https://ratio.uwayapply.com/Sl5KMCYlclZKXiUmOiZKLWZUZg==",
-   "2025": "https://ratio.uwayapply.com/Sl5KMCYlODlKXiUmOiZKI2ZUZg=="
+   "2025": "https://ratio.uwayapply.com/Sl5KMCYlclZKXiUmOiZKI2ZUZg=="
   },
   "note27": "유웨이 규칙 유도 링크(페이지 존재, 표는 접수 개시 후 게시 예상)"
  },
@@ -2860,7 +2862,7 @@
   "deadline": "2026-09-11T18:00",
   "ratio": {
    "2027": "https://ipsi.cs.ac.kr/ratio/2027/1.do",
-   "2026": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio41430351.html",
+   "2026": "https://ipsi.cs.ac.kr/ratio/2026/1.do",
    "2025": "https://addon.jinhakapply.com/RatioV1/RatioH/Ratio41430321.html"
   }
  },

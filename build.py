@@ -4,13 +4,18 @@
 2027 수시 경쟁률 상황판 빌드
 - universities.json + data/latest.json + data/history.json + data/final2026.json(있으면)
   → template.html 에 JSON 을 심어 2027susi-ratio.html 단일 파일 생성
+- 전형·모집단위와 작년 값은 linking.py 의 규칙으로 잇는다(이름이 바뀐 전형은 data/type_links.json)
 - 사용: python build.py   (수집 후 실행)
 """
+import collections
+import copy
 import datetime as dt
 import json
 import os
 import re
 import sys
+
+from linking import CAMPUS_HEAD, campus_no, link_timeline, link_types, link_units, map_units, norm, type_key  # noqa: F401  (norm 은 보고서 작업에서도 쓴다)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data")
@@ -26,76 +31,6 @@ def load(path, default):
     return default
 
 
-def norm(s):
-    """전형명·모집단위명 1차 정규화: 괄호종류 통일, 비율 설명 괄호 제거, 공백·기호 제거"""
-    s = str(s or "")
-    s = re.sub(r"\[[^\]]*(?:%|점|단계|없음|반영)[^\]]*\]", "", s)   # [학생부(교과) 70% + 면접 30%] 류 설명 제거
-    s = s.replace("[", "(").replace("]", ")").replace("【", "(").replace("】", ")")
-    s = re.sub(r"\([^()]*(?:%|점|단계|없음|반영)[^()]*\)", "", s)   # (교과 100%) 류 설명 제거
-    s = re.sub(r"\s+[-–:]\s+.*(?:%|단계).*$", "", s)                  # ' - 교과70% + 면접30%' 류 꼬리 제거
-    s = re.sub(r"\s+", "", s)
-    s = re.sub(r"[·ㆍ\-–_/,.*※:]", "", s)
-    s = s.replace("(정원내)", "").replace("(정원외)", "")
-    s = s.replace("전형", "")
-    return s.lower()
-
-
-PREFIXES = ("학생부교과면접", "학생부교과", "학생부종합", "실기실적위주", "실기실적", "실기위주", "실기", "논술위주", "논술",
-            "예체능계열", "학생부", "정원내", "정원외", "모집", "일괄합산", "단계별")
-
-
-def strip_prefixes(k):
-    changed = True
-    while changed:
-        changed = False
-        for p in PREFIXES:
-            if k.startswith(p) and len(k) > len(p):
-                k = k[len(p):]
-                changed = True
-    return k
-
-
-def norm2(s):
-    """2차 정규화: 유형 접두어·괄호·수능최저 문구 제거(느슨한 매칭용).
-    '학생부교과(지역균형)' 처럼 유형(이름) 꼴이면 괄호 안 이름을 취한다."""
-    k = norm(s)
-    k = k.replace("수능최저없음", "").replace("면접없음", "").replace("경쟁률현황", "")
-    k = strip_prefixes(k)
-    m = re.fullmatch(r"\(([^()]+)\)(.*)", k)
-    if m:                                   # 유형(이름)꼬리 → 이름+꼬리
-        k = m.group(1) + m.group(2)
-    else:
-        k = re.sub(r"\([^()]*\)", "", k)
-    k = strip_prefixes(k)
-    return k
-
-
-def make_index(names):
-    l1, l2 = {}, {}
-    for n in names:
-        l1.setdefault(norm(n), n)
-        l2.setdefault(norm2(n), n)
-    return l1, l2
-
-
-def match_name(name, index):
-    import difflib
-    l1, l2 = index
-    k1, k2 = norm(name), norm2(name)
-    if k1 in l1:
-        return l1[k1]
-    if k2 in l2:
-        return l2[k2]
-    if k2:
-        cands = [v for k, v in l2.items() if k and (k in k2 or k2 in k)]
-        if len(set(cands)) == 1:
-            return cands[0]
-        best = difflib.get_close_matches(k2, [k for k in l2 if k], n=1, cutoff=0.7)
-        if best:
-            return l2[best[0]]
-    return None
-
-
 def category(type_name):
     n = str(type_name or "")
     if "논술" in n:
@@ -109,65 +44,74 @@ def category(type_name):
     return "기타"
 
 
-def norm_heading(s):
-    s = str(s or "")
-    s = re.split(r"경쟁률\s*현황", s)[0] if re.search(r"\S\s*경쟁률\s*현황", s) else re.sub(r"경쟁률\s*현황", " ", s)
-    s = re.sub(r"^[\s\-–·•]+", "", s)
-    s = re.sub(r"^모집\s+", "", s)
-    s = re.sub(r"\([^)]*(?:죽전|천안|캠퍼스)[^)]*\)", "", s)
-    return s
+def label(t):
+    """이름이 같아 [캠퍼스n] 을 붙인 전형을 무엇으로 갈리는지(캠퍼스 이름, 학생부교과·학생부종합 등)로 바꿔 적는다"""
+    if t.get("kind") and campus_no(t["name"]):
+        return re.sub(r"\[캠퍼스\d+\]$", "[%s]" % t["kind"], t["name"])
+    return None
 
 
-def map_unit_types(item):
-    """모집단위 표의 전형 제목을 전형별 표의 전형명에 연결한다(표기 차이 흡수)"""
-    types = item.get("types", [])
-    if not types:
-        return
-    idx = make_index([t["name"] for t in types])
-    cache = {}
-    for u in item.get("units", []):
-        raw = u["type"]
-        if raw not in cache:
-            cache[raw] = match_name(norm_heading(raw), idx)
-        hit = cache[raw]
-        if hit and hit != raw:
-            u["typeRaw"] = raw
-            u["type"] = hit
+TRACKS = "세부 전형 표의 합"      # 전형표에는 한 줄, 모집단위 표에는 세부 전형마다 따로 적은 곳(건양대 의학과)
 
 
-def attach_final(cur, fin):
-    """현재 수집분(cur)의 전형·모집단위에 작년 최종(fin) 수치를 붙인다"""
-    if not (fin and fin.get("ok")):
-        return
-    ftypes = {t["name"]: t for t in fin.get("types", [])}
-    fidx = make_index(list(ftypes.keys()))
-    tmap = {}   # 27 전형명 → 26 전형명
-    for t in cur.get("types", []):
-        hit = match_name(t["name"], fidx)
-        if hit:
-            tmap[t["name"]] = hit
-            f = ftypes[hit]
-            t["fin"] = {"quota": f.get("quota"), "app": f.get("app"), "ratio": f.get("ratio"), "name": hit}
-    fu_exact, fu_unit = {}, {}
-    for u in fin.get("units", []):
-        fu_exact.setdefault((u["type"], norm(u["unit"])), u)
-        fu_unit.setdefault(norm(u["unit"]), []).append(u)
-    for u in cur.get("units", []):
-        f = None
-        ft = tmap.get(u["type"])
-        if ft:
-            f = fu_exact.get((ft, norm(u["unit"])))
-        if not f:
-            cands = fu_unit.get(norm(u["unit"]), [])
-            same = [c for c in cands if category(c["type"]) == category(u["type"]) and (c.get("group") or "정원내") == (u.get("group") or "정원내")]
-            if len(same) == 1:
-                f = same[0]
-        if f:
-            u["finRatio"] = f.get("ratio")
-            u["finApp"] = f.get("app")
+def attach_units(item):
+    """모집단위마다 전형 이름을 전형표의 이름으로 맞춘다. 반환: (유형 합계 줄을 뺀 전형 목록, {전형 번호: 모집단위 줄})"""
+    T, groups = map_units(item["types"], item["units"])
+    for t in item["types"]:
+        t.pop("fin", None)              # 옛 상태 파일에는 앞선 빌드가 붙인 값이 남아 있다
+        lb = label(t)
+        if lb:
+            t["label"] = lb
+        t["cat"] = category(lb or t["name"])
+    units_of = collections.defaultdict(list)
+    for g in groups:
+        t = T[g["t"]] if g["t"] is not None else None
+        for x in g["rows"]:
+            for k in ("typeRaw", "track", "campus", "finRatio", "finApp", "tl"):
+                x.pop(k, None)
+            x["type"] = t["name"] if t else g["head"]
+            if x["type"] != g["head"]:
+                x["typeRaw"] = g["head"]
+            if t:
+                x["group"] = t.get("group") or x.get("group") or ""
+                units_of[g["t"]].append(x)
+            x["cat"] = t["cat"] if t else category(g["head"])
+            if g["how"] == TRACKS:
+                x["track"], x["cat"] = g["head"], category(g["head"])
+            elif t and CAMPUS_HEAD.match(g["head"]) and not campus_no(t["name"]) and "캠퍼스" not in t["name"]:
+                x["campus"] = CAMPUS_HEAD.match(g["head"]).group(0).strip()     # 전형표에는 캠퍼스를 묶어 한 줄(경희대)
+    return T, units_of
+
+
+def attach_final(item, T, units_of, fin, table, renamed):
+    """작년 최종(fin)을 같은 전형, 그 안의 같은 모집단위에만 붙인다. 반환: {올해 전형 번호: 작년 전형 이름}"""
+    if not (fin and fin.get("ok")) or fin.get("notFinal"):      # notFinal: 마감 전 시각에 멈춘 쪽
+        return {}
+    F, groups = map_units(copy.deepcopy(fin.get("types", [])), copy.deepcopy(fin.get("units", [])))
+    old_units = collections.defaultdict(lambda: collections.defaultdict(list))      # {작년 전형 번호: {세부 전형: 모집단위 줄}}
+    for g in groups:
+        if g["t"] is not None:
+            old_units[g["t"]][type_key(g["head"]) if g["how"] == TRACKS else ""] += g["rows"]
+    log = []
+    pairs = link_types(T, F, table, log)
+    tracks = {x["track"] for xs in units_of.values() for x in xs if x.get("track")}
+    for a, b in log:
+        if a not in tracks:
+            print("  type_links.json 확인: %s %s ← %s 를 찾지 못함" % (item["name"], a, b))
+    for j, k in pairs.items():
+        f = F[k]
+        T[j]["fin"] = {"quota": f.get("quota"), "app": f.get("app"), "ratio": f.get("ratio"), "name": f["name"]}
+        new_units = collections.defaultdict(list)
+        for x in units_of.get(j, []):
+            h = x.get("track")
+            new_units[type_key(table.get(h) or h) if h else ""].append(x)
+        for h, xs in new_units.items():
+            for x, o, _how in link_units(xs, old_units[k].get(h, []), renamed):
+                x["finRatio"], x["finApp"], x["finQuota"] = o.get("ratio"), o.get("app"), o.get("quota")
     ft = fin.get("total")
     if ft:
-        cur["finTotal"] = {"quota": ft.get("quota"), "app": ft.get("app"), "ratio": ft.get("ratio")}
+        item["finTotal"] = {"quota": ft.get("quota"), "app": ft.get("app"), "ratio": ft.get("ratio")}
+    return {j: F[k]["name"] for j, k in pairs.items()}
 
 
 # ---------------------------------------------------------------- 엑셀(과거 시점별 경쟁률) 결합
@@ -217,38 +161,27 @@ def build_univ_alias(unis, excel_names):
     return out
 
 
-def attach_timeline(out_unis, excel_rows):
+def attach_timeline(out_unis, linked, renamed, excel_rows):
     """엑셀 시점별 경쟁률(2026·2025 D-3~최종, 3개년 최종)을 모집단위에 붙이고, 못 붙인 행은 참고용 목록으로 반환"""
     alias = build_univ_alias(out_unis, {r["univ"] for r in excel_rows})
     by_id = {u["id"]: u for u in out_unis}
     ref = []
     stats = {"rows": len(excel_rows), "univ_mapped": 0, "attached": 0}
-    grouped = {}
+    grouped = collections.OrderedDict()
     for r in excel_rows:
-        grouped.setdefault(r["univ"], []).append(r)
-    for exname, rows in grouped.items():
+        grouped.setdefault((r["univ"], r["cat"], r["type"]), []).append(r)
+    for (exname, _cat, _type), rows in grouped.items():
         uid = alias.get(exname)
         u = by_id.get(uid) if uid else None
         if u:
             stats["univ_mapped"] += len(rows)
-        live = bool(u and u.get("ok") and u.get("units"))
-        idx = make_index([t["name"] for t in u["types"]]) if live else None
-        exact, by_unit = {}, {}
-        if live:
-            for x in u["units"]:
-                exact.setdefault((x["type"], norm(x["unit"])), x)
-                by_unit.setdefault(norm(x["unit"]), []).append(x)
+        got = {}
+        if u and u.get("ok") and u.get("units"):
+            T, units_of, old_name = linked[uid]
+            got = {id(r): x for x, r in link_timeline(T, units_of, rows, old_name, renamed.get(u["name"]))}
         for r in rows:
             tl = {"t26": r["t26"], "t25": r["t25"], "j26": r["jump26"], "j25": r["jump25"], "fin": r["fin"], "q27": r["quota27"]}
-            target = None
-            if live:
-                t = match_name(r["type"], idx)
-                if t:
-                    target = exact.get((t, norm(r["unit"])))
-                if target is None:
-                    cands = [x for x in by_unit.get(norm(r["unit"]), []) if x.get("cat", "").startswith(r["cat"][:2]) and (x.get("group") or "정원내") == "정원내"]
-                    if len(cands) == 1:
-                        target = cands[0]
+            target = got.get(id(r))
             if target is not None and "tl" not in target:
                 target["tl"] = tl
                 stats["attached"] += 1
@@ -263,9 +196,11 @@ def main():
     hist = load(os.path.join(DATA, "history.json"), {})
     fin26 = load(os.path.join(DATA, "final2026.json"), {}).get("universities", {})
     fin25 = load(os.path.join(DATA, "final2025.json"), {}).get("universities", {})
+    pairs = load(os.path.join(DATA, "type_links.json"), {})
+    links, renamed = pairs.get("links", {}), pairs.get("units", {})
     lu = latest.get("universities", {})
 
-    out_unis = []
+    out_unis, linked = [], {}
     for u in unis:
         rec = lu.get(u["id"], {})
         item = {
@@ -277,33 +212,27 @@ def main():
             "asOf": rec.get("asOf"), "prevAsOf": rec.get("prevAsOf"),
             "stale": bool(rec.get("stale")), "staleError": rec.get("staleError"), "staleSince": rec.get("staleSince"),
             "source": rec.get("source"), "final": bool(rec.get("final")),
-            "total": rec.get("total"), "types": rec.get("types", []), "units": rec.get("units", []),
+            "total": rec.get("total"), "types": copy.deepcopy(rec.get("types", [])), "units": copy.deepcopy(rec.get("units", [])),
             "history": [{"t": h["t"], "app": h["app"], "ratio": h["ratio"]} for h in hist.get(u["id"], [])],
         }
-        map_unit_types(item)
-        f26 = fin26.get(u["id"])
-        if f26 and f26.get("ok"):
-            map_unit_types(f26)
-        for t in item["types"]:
-            t["cat"] = category(t["name"])
-        for x in item["units"]:
-            x["cat"] = category(x["type"])
-        attach_final(item, f26)
+        T, units_of = attach_units(item)
+        linked[u["id"]] = T, units_of, attach_final(item, T, units_of, fin26.get(u["id"]), links.get(u["name"], {}), renamed.get(u["name"]))
         f25 = fin25.get(u["id"])
         if f25 and f25.get("ok") and f25.get("total"):
             item["fin25Total"] = f25["total"]
-        # 작년 최종 전체 요약(수집 실패 대학도 작년 수치는 보여줌)
-        f26 = fin26.get(u["id"])
-        if f26 and f26.get("ok") and f26.get("total") and "finTotal" not in item:
-            item["finTotal"] = f26["total"]
         out_unis.append(item)
 
     # 엑셀(과거 시점별 경쟁률) 결합
     excel_rows = load(os.path.join(DATA, "prior_timeline.json"), [])
-    ref, tl_stats = attach_timeline(out_unis, excel_rows) if excel_rows else ([], {})
+    ref, tl_stats = attach_timeline(out_unis, linked, renamed, excel_rows) if excel_rows else ([], {})
     if excel_rows:
         print("시점별 과거자료: %d행 중 대학 매칭 %d, 모집단위 결합 %d, 참고용 %d" % (
             tl_stats["rows"], tl_stats["univ_mapped"], tl_stats["attached"], len(ref)))
+
+    for u in out_unis:                  # 잇는 데만 쓴 값은 화면용 자료에서 뺀다
+        for x in u["units"]:
+            x.pop("tb", None)
+            x.pop("finQuota", None)
 
     regions = [r for r in REGION_ORDER if any(u["region"] == r for u in out_unis)]
     regions += sorted({u["region"] for u in out_unis} - set(regions))

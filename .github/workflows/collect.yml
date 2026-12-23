@@ -5,6 +5,11 @@ on:
   # schedule:
   #   - cron: "5,35 22-23,0-15 * * *"   # KST 07:05~00:35 매시 5분·35분
   workflow_dispatch:            # 수동 실행
+    inputs:
+      collect:
+        description: "경쟁률을 다시 수집(끄면 저장된 최종 자료 data/final2027.json 으로 화면만 다시 게시)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,8 +31,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      # 접수가 끝난 뒤에는 다시 수집하지 않고, 바로잡아 저장해 둔 최종 자료로 화면만 다시 만든다
+      - name: Use stored final data
+        if: ${{ github.event_name != 'schedule' && !inputs.collect }}
+        run: |
+          cp data/final2027.json data/latest.json
+          cp data/history2027.json data/history.json
+
       # 직전 배포본의 상태(history·latest)를 내려받아 추이·증감을 이어간다 (커밋 없이 상태 유지)
       - name: Restore previous state from live site
+        if: ${{ github.event_name == 'schedule' || inputs.collect }}
         env:
           SITE: ${{ format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
         run: |
@@ -40,6 +53,7 @@ jobs:
 
       # 진학어플라이는 해외 IP를 차단하므로, 국내 PC가 30분마다 올리는 피드(jinhak-feed 브랜치)를 병합한다
       - name: Collect 2027 live ratios (+ merge domestic feed)
+        if: ${{ github.event_name == 'schedule' || inputs.collect }}
         env:
           FEED: ${{ format('https://raw.githubusercontent.com/{0}/jinhak-feed/feed.json', github.repository) }}
         run: python collect.py --workers 8 --feed "$FEED"

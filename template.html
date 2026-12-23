@@ -24,6 +24,7 @@ button{font:inherit;cursor:pointer}
 .top h1{font-size:26px;font-weight:800;letter-spacing:-.3px}
 .top h1 small{display:block;font-size:13px;font-weight:500;color:#cfd8e6;margin-top:4px}
 .top .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.top .other{padding:4px 0;font-size:15px;font-weight:600;text-underline-offset:4px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.12);font-size:13px;font-weight:600;border:1px solid rgba(255,255,255,.18)}
 .pill.gold{background:var(--gold);color:#1a1a1a;border-color:var(--gold)}
 .pill.red{background:#ff6b6b;color:#fff;border-color:#ff6b6b}
@@ -153,6 +154,7 @@ footer b{color:#444}
         <small id="subTitle">전국 대학 · 각 대학 공개 경쟁률을 30분 간격 자동 수집</small>
       </h1>
     </div>
+    <a class="other" id="toJeongsi" href="https://esteacher2026.github.io/jeongsi-ratio/" hidden>정시 경쟁률</a>
     <div class="meta" id="topMeta"></div>
   </header>
 
@@ -219,6 +221,7 @@ function deadline(u){
   const days=Math.ceil(ms/864e5);
   return {text, cls: days<=1?'soon':'', dd:'D-'+days, ms};
 }
+function typeRows(u){ return (u.types||[]).filter(t=>!t.sum); }  // 유형 합계 줄은 빼고 전형만
 function progress(u){ const a=u.total&&u.total.app, f=u.finTotal&&u.finTotal.app; return (a!=null&&f)? a/f : null; }
 function regionMatch(u){ if(!S.region) return true; const g=REGION_GROUPS[S.region]; return g ? g.includes(u.region) : u.region===S.region; }
 function regionMatchName(r){ if(!S.region) return true; const g=REGION_GROUPS[S.region]; return g ? g.includes(r) : r===S.region; }
@@ -359,7 +362,7 @@ function linkBtns(u){
   const L=u.links||{};
   return '<div class="btns">'+
     (u.admissionUrl?'<a class="btn" href="'+esc(u.admissionUrl)+'" target="_blank" rel="noopener">입학처</a>':'')+
-    ['2027','2026','2025'].map(y=>L[y]?'<a class="btn'+(y==='2027'?' pri':'')+'" href="'+esc(L[y])+'" target="_blank" rel="noopener">'+y.slice(2)+' 경쟁률 원문</a>':'<span class="btn dis">'+y.slice(2)+' 원문 없음</span>').join('')+
+    ['2027','2026','2025'].concat(Object.keys(L).filter(k=>k.length>4)).map(y=>L[y]?'<a class="btn'+(y==='2027'?' pri':'')+'" href="'+esc(L[y])+'" target="_blank" rel="noopener">'+y.slice(2)+' 경쟁률 원문</a>':'<span class="btn dis">'+y.slice(2)+' 원문 없음</span>').join('')+
   '</div>';
 }
 function cardHtml(u){
@@ -381,19 +384,19 @@ function cardHtml(u){
     '<div class="big"><div class="r"><span class="'+rcls(t.ratio)+'" style="background:none;padding:0">'+(t.ratio!=null?t.ratio.toFixed(2):'-')+'</span><small>: 1</small></div>'+
     '<div class="n">지원 <b>'+fmt(t.app)+'</b>명 / 모집 <b>'+fmt(t.quota)+'</b>명<br><span class="mini">'+esc(upd)+'</span></div></div>'+
     cmp+
-    '<div class="btns"><button class="btn'+(isOpen?' pri':'')+'" data-toggle="'+u.id+'">'+(isOpen?'▲ 전형별 닫기':'▼ 전형별 보기 ('+(u.types||[]).length+'개 전형 · '+unitsOf(u).length+'개 모집단위)')+'</button></div>'+
+    '<div class="btns"><button class="btn'+(isOpen?' pri':'')+'" data-toggle="'+u.id+'">'+(isOpen?'▲ 전형별 닫기':'▼ 전형별 보기 ('+typeRows(u).length+'개 전형 · '+unitsOf(u).length+'개 모집단위)')+'</button></div>'+
     (isOpen?typesTable(u):'')+
     linkBtns(u)+
   '</div>';
 }
 function typesTable(u){
   const q=norm(S.q);
-  const rows=(u.types||[]).map((t,i)=>{
+  const rows=typeRows(u).map((t,i)=>{
     const key=u.id+'|'+t.name+'|'+t.group;
     const open=!!S.openType[key];
     const units=unitsOf(u).filter(x=>x.type===t.name&&(x.group===t.group||!t.group||!x.group));
     const d=(t.prevApp!=null&&t.app!=null)?t.app-t.prevApp:null;
-    let html='<tr class="trow" data-tkey="'+esc(key)+'"><td>'+(t.group?'<span class="tag'+(t.group==='정원외'?' out':'')+'">'+esc(t.group)+'</span>':'')+esc(t.name)+' <span class="mini">'+(units.length?'▸ '+units.length+'단위':'')+'</span></td>'+
+    let html='<tr class="trow" data-tkey="'+esc(key)+'"><td>'+(t.group?'<span class="tag'+(t.group==='정원외'?' out':'')+'">'+esc(t.group)+'</span>':'')+esc(t.label||t.name)+' <span class="mini">'+(units.length?'▸ '+units.length+'단위':'')+'</span></td>'+
       '<td class="num">'+fmt(t.quota)+'</td><td class="num">'+fmt(t.app)+(d!=null?' <span class="delta'+(d>0?' up':'')+'">'+(d>0?'+':'')+d+'</span>':'')+'</td><td class="num">'+rt(t.ratio)+'</td><td class="num">'+(t.fin?rt(t.fin.ratio):'<span class="mini">-</span>')+'</td>'+
       '<td class="num">'+(t.fin&&t.fin.app&&t.app!=null?(t.app/t.fin.app*100).toFixed(0)+'%':'-')+'</td></tr>';
     if(open&&units.length){
@@ -403,7 +406,7 @@ function typesTable(u){
           const hit=q&&(norm(x.unit).includes(q)||norm(x.college).includes(q));
           const dd=(x.prevApp!=null&&x.app!=null)?x.app-x.prevApp:null;
           const same=tlAt(x.tl,'t26',ti), jump=x.tl?x.tl.j26:null, fin=x.finRatio!=null?x.finRatio:(x.tl?x.tl.fin[0]:null);
-          return '<tr'+(hit?' style="background:#fffbe6"':'')+'><td class="mini">'+esc(x.college)+'</td><td>'+esc(x.unit)+(x.quotaShared?' <span class="mini" title="모집인원이 전형 총원 등으로 공유 표기됨">※</span>':'')+'</td><td class="num">'+(x.maxSel?esc(x.maxSel):fmt(x.quota))+'</td><td class="num">'+fmt(x.app)+(dd?' <span class="delta'+(dd>0?' up':'')+'">'+(dd>0?'+':'')+dd+'</span>':'')+'</td><td class="num">'+rt(x.ratio)+'</td>'+
+          return '<tr'+(hit?' style="background:#fffbe6"':'')+'><td class="mini">'+esc(x.track||x.college)+'</td><td>'+esc(x.unit)+(x.quotaShared?' <span class="mini" title="모집인원이 전형 총원 등으로 공유 표기됨">※</span>':'')+'</td><td class="num">'+(x.maxSel?esc(x.maxSel):fmt(x.quota))+'</td><td class="num">'+fmt(x.app)+(dd?' <span class="delta'+(dd>0?' up':'')+'">'+(dd>0?'+':'')+dd+'</span>':'')+'</td><td class="num">'+rt(x.ratio)+'</td>'+
             '<td class="num">'+(same!=null?'<span class="same">'+same.toFixed(2)+'</span>':'<span class="mini">-</span>')+'</td><td class="num">'+(fin!=null?rt(fin):'<span class="mini">-</span>')+'</td><td class="num">'+(jump!=null?'<span class="jump'+(jump<1?' low':'')+'">+'+jump.toFixed(2)+'</span>':'<span class="mini">-</span>')+'</td></tr>';
         }).join('')+'</tbody></table></div></td></tr>';
     }
@@ -423,8 +426,8 @@ function deptRows(){
   const q=norm(S.q), f=S.u, pre=f.preset!=null?DEPT_PRESETS[f.preset][1]:null;
   const rows=[]; const byId={}; DATA.universities.forEach(u=>byId[u.id]=u);
   DATA.universities.forEach(u=>{ if(!u.ok) return; if(!regionMatch(u)) return; if(S.founder&&u.founder!==S.founder) return;
-    const ti=tlIndex(u).i;
-    unitsOf(u).forEach(x=>rows.push({uni:u.name,uid:u.id,region:u.region,dl:u.deadline,live:true,type:x.type,group:x.group||'정원내',cat:x.cat,college:x.college,unit:x.unit,
+    const ti=tlIndex(u).i, lb={}; typeRows(u).forEach(t=>{ if(t.label) lb[t.name]=t.label; });
+    unitsOf(u).forEach(x=>rows.push({uni:u.name,uid:u.id,region:u.region,dl:u.deadline,live:true,type:x.track||(x.campus?x.campus+' ':'')+(lb[x.type]||x.type),group:x.group||'정원내',cat:x.cat,college:x.college,unit:x.unit,
       quota:x.quota,maxSel:x.maxSel,quotaShared:x.quotaShared,app:x.app,ratio:x.ratio,prevApp:x.prevApp,finRatio:x.finRatio!=null?x.finRatio:(x.tl?x.tl.fin[0]:null),tl:x.tl,
       same:tlAt(x.tl,'t26',ti),same25:tlAt(x.tl,'t25',ti),jump:x.tl?x.tl.j26:null,ti})); });
   if(f.showRef){ (DATA.ref||[]).forEach(r=>{ const u=r.uid?byId[r.uid]:null; if(u&&u.ok) return; // 실시간 수집 중인 대학의 미결합 행은 제외
@@ -545,7 +548,7 @@ function renderUnits(){
 /* ---------- 탭3: 전형 유형별 비교 ---------- */
 function renderTypes(){
   const list=visibleUnis().filter(u=>u.ok);
-  const cell=(u,c)=>{ const ts=(u.types||[]).filter(t=>t.cat===c); if(!ts.length) return '<td class="h mini">-</td>';
+  const cell=(u,c)=>{ const ts=typeRows(u).filter(t=>t.cat===c); if(!ts.length) return '<td class="h mini">-</td>';
     const q=ts.reduce((s,t)=>s+(t.quota||0),0), a=ts.reduce((s,t)=>s+(t.app||0),0); const r=q?a/q:null;
     const fq=ts.reduce((s,t)=>s+(t.fin&&t.fin.quota||0),0), fa=ts.reduce((s,t)=>s+(t.fin&&t.fin.app||0),0); const fr=fq?fa/fq:null;
     return '<td class="h">'+rt(r)+'<div class="mini">'+fmt(a)+' / '+fmt(q)+(fr!=null?' · 26 '+fr.toFixed(2):'')+'</div></td>'; };
@@ -557,12 +560,12 @@ function renderTypes(){
 
 /* ---------- 탭4: 수집 현황 ---------- */
 function renderStatus(){
-  const rows=DATA.universities.map(u=>'<tr><td><b>'+esc(u.name)+'</b><div class="mini">'+esc(u.region)+' · '+esc(u.founder)+'</div></td><td>'+(u.ok?'<span class="rt r0">수집됨</span>':'<span class="rt rn">불가</span>')+'</td><td class="mini">'+esc(u.ok?fmtTime(u.asOf):(u.error||''))+'</td><td class="num">'+(u.ok?(u.types||[]).length:'-')+'</td><td class="num">'+(u.ok?fmt(unitsOf(u).length):'-')+'</td><td class="mini">'+esc(fmtTime(u.deadline))+'</td><td>'+(u.links&&u.links['2027']?'<a href="'+esc(u.links['2027'])+'" target="_blank" rel="noopener">'+esc(u.links['2027'].replace(/^https?:\/\//,'').split('/')[0])+'</a>':'<span class="mini">링크 없음</span>')+'</td></tr>').join('');
+  const rows=DATA.universities.map(u=>'<tr><td><b>'+esc(u.name)+'</b><div class="mini">'+esc(u.region)+' · '+esc(u.founder)+'</div></td><td>'+(u.ok?'<span class="rt r0">수집됨</span>':'<span class="rt rn">불가</span>')+'</td><td class="mini">'+esc(u.ok?fmtTime(u.asOf):(u.error||''))+'</td><td class="num">'+(u.ok?typeRows(u).length:'-')+'</td><td class="num">'+(u.ok?fmt(unitsOf(u).length):'-')+'</td><td class="mini">'+esc(fmtTime(u.deadline))+'</td><td>'+(u.links&&u.links['2027']?'<a href="'+esc(u.links['2027'])+'" target="_blank" rel="noopener">'+esc(u.links['2027'].replace(/^https?:\/\//,'').split('/')[0])+'</a>':'<span class="mini">링크 없음</span>')+'</td></tr>').join('');
   $('#view').innerHTML='<div class="section"><h2>수집 현황</h2><div class="tbl-wrap"><table><thead><tr><th>대학</th><th>상태</th><th>대학 공개 기준 / 사유</th><th class="num">전형</th><th class="num">모집단위</th><th>접수 마감</th><th>2027 경쟁률 페이지</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'+
   '<div class="section"><h2>이 상황판은 어떻게 만들어지나</h2><ul class="note">'+
   '<li><b>자동 갱신</b>: GitHub Actions가 30분마다 수집 → 빌드 → 배포를 실행합니다. 상단의 "수집" 시각이 마지막 갱신 시각입니다. 대학이 경쟁률을 갱신하는 주기(보통 1시간 단위)에 따라 "대학 공개 기준" 시각은 더 이전일 수 있습니다.</li>'+
   '<li><b>수집</b>: <code>collect.py</code> — 대학별 경쟁률 공개 페이지(진학어플라이·유웨이어플라이 게시)를 받아 전형별·모집단위별 표를 파싱하고, 대학별 총계를 누적해 추이 그래프와 직전 대비 증감을 만듭니다.</li>'+
-  '<li><b>작년 최종</b>: <code>collect.py --final 2026</code> — 2026학년도 최종 경쟁률을 1회 수집해 전형·모집단위명이 일치하는 항목에 연결합니다.</li>'+
+  '<li><b>작년 최종</b>: <code>collect.py --final 2026</code> — 2026학년도 최종 경쟁률을 1회 수집해 같은 전형의 같은 모집단위에 연결합니다. 신설·통합·분리된 전형과 모집단위는 작년 값을 빈칸으로 둡니다.</li>'+
   (DATA.tlStats&&DATA.tlStats.rows?'<li><b>작년 시점별 자료</b>: 2026·2025학년도 접수 기간 중 시점별(D-3→최종) 경쟁률 정리표 '+fmt(DATA.tlStats.rows)+'행 중 '+fmt(DATA.tlStats.attached)+'행을 실시간 모집단위에 결합했고, 나머지 '+fmt((DATA.ref||[]).length)+'행은 학과별 비교 탭에 작년 자료로만 표시합니다(전형·학과명이 달라 자동 연결되지 않은 행 포함).</li>':'')+
   '<li><b>대학 추가</b>: <code>universities.json</code>에 대학명·지역·마감·경쟁률 페이지 URL을 한 줄 추가하면 다음 수집부터 반영됩니다.</li>'+
   '<li><b>한계</b>: 두 업체 형식이 아닌 대학 자체 페이지와 2027 경쟁률 링크가 아직 확보되지 않은 대학(위 표에서 "불가")은 수집하지 못합니다. 여러 캠퍼스를 한 페이지에 공개하는 대학은 캠퍼스를 묶어 표시합니다.</li>'+
@@ -641,6 +644,8 @@ $('#toTop').addEventListener('click',()=>window.scrollTo({top:0,behavior:'smooth
 window.addEventListener('hashchange',()=>{ readHash(); renderChips(); render(); });
 
 /* ---------- 시작 ---------- */
+// 정시 상황판 주소가 열릴 때만 링크를 보인다(게시 전에는 숨김)
+fetch($('#toJeongsi').href,{method:'HEAD'}).then(r=>{ $('#toJeongsi').hidden=!r.ok; }).catch(()=>{});
 function boot(){
   REGIONS = DATA.regions || [...new Set(DATA.universities.map(u=>u.region))];
   readHash(); renderTop(); renderChips(); render();
